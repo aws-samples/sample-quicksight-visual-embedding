@@ -13,7 +13,7 @@
     "@cloudscape-design/components": "3.0.1064",
     "@cloudscape-design/global-styles": "1.0.45",
     "amazon-quicksight-embedding-sdk": "2.10.1",
-    "aws-amplify": "6.15.5",
+    "aws-amplify": "6.16.2",
     "axios": "1.12.0",
     "react": "19.1.1",
     "react-dom": "19.1.1",
