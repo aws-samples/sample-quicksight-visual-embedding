@@ -1,4 +1,4 @@
-# Amazon Quick Sight Visual Embedding in React
+# Amazon Quick Sight Visual Embedding in React 
 
 This project demonstrates how to:
 - Embed individual Quick Sight visuals (not entire dashboards) in a React web application
