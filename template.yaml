@@ -12,6 +12,11 @@ Resources:
   # Logging bucket for S3
   LoggingBucket:
     Type: AWS::S3::Bucket
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: Final destination for access logs; logging it to itself creates a recursive log loop.
     Properties:
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
@@ -44,8 +49,11 @@ Resources:
             Action: 's3:PutObject'
             Resource: !Sub '${LoggingBucket.Arn}/website-logs/*'
             Condition:
+              # Only accept logs from this stack's website bucket in this account
+              ArnLike:
+                'aws:SourceArn': !GetAtt WebsiteBucket.Arn
               StringEquals:
-                's3:x-amz-acl': 'bucket-owner-full-control'
+                'aws:SourceAccount': !Ref AWS::AccountId
                 
           # Allow CloudFront log delivery
           - Sid: AllowCloudFrontLogDelivery
@@ -57,6 +65,9 @@ Resources:
             Condition:
               StringEquals:
                 's3:x-amz-acl': 'bucket-owner-full-control'
+                'aws:SourceAccount': !Ref AWS::AccountId
+              ArnLike:
+                'aws:SourceArn': !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
                 
           # Deny unencrypted object uploads
           - Sid: DenyUnencryptedObjectUploads
@@ -135,6 +146,11 @@ Resources:
   # Logging bucket specifically for CloudFront with ACLs enabled
   CloudFrontLoggingBucket:
     Type: AWS::S3::Bucket
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: Holds CloudFront access logs; its contents are already access logs.
     Properties:
       AccessControl: LogDeliveryWrite  # This enables ACLs but only for log delivery
       OwnershipControls:
@@ -188,6 +204,12 @@ Resources:
             Action: 
               - 's3:PutObject'
             Resource: !Sub '${CloudFrontLoggingBucket.Arn}/*'
+            Condition:
+              # Prevent confused-deputy writes from other accounts' log deliveries
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+              ArnLike:
+                'aws:SourceArn': !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
             
           # Allow account access with specific permissions (instead of s3:*)
           - Sid: RestrictToAccountAccess
@@ -208,6 +230,11 @@ Resources:
   # CloudFront Distribution
   CloudFrontDistribution:
     Type: AWS::CloudFront::Distribution
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_174
+            comment: Uses the default *.cloudfront.net certificate by design; TLS 1.2 minimum can't be enforced without a custom domain and ACM certificate.
     Properties:
       DistributionConfig:
         Origins:
@@ -410,12 +437,19 @@ Resources:
               AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
             Action: 'kms:*'
             Resource: '*'
-          - Effect: Allow
+          - Sid: AllowLambdaDecryptForEmbeddingFunctionOnly
+            Effect: Allow
             Principal:
               Service: lambda.amazonaws.com
             Action:
               - 'kms:Decrypt'
             Resource: '*'
+            Condition:
+              # Lambda binds env-var ciphertext to the function ARN via encryption
+              # context. ARN is built from the fixed FunctionName to avoid a
+              # circular dependency (the function references this key).
+              StringEquals:
+                'kms:EncryptionContext:aws:lambda:FunctionArn': !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:QuickSightEmbeddingFunction'
 
   # Dead Letter Queue for Lambda
   LambdaDLQ:
@@ -447,8 +481,12 @@ Resources:
                   - 'quicksight:GenerateEmbedUrlForRegisteredUser'
                   - 'quicksight:DescribeUser'
                   - 'quicksight:RegisterUser'
-                Resource: 
-                  - !Sub 'arn:aws:quicksight:${AWS::Region}:${AWS::AccountId}:*'
+                # Users are registered dynamically (UserName = Cognito email) in
+                # the default namespace, so this is the narrowest stable scope.
+                # These actions authorize only on the user resource type;
+                # dashboard access is enforced by the reader's dashboard permissions.
+                Resource:
+                  - !Sub 'arn:aws:quicksight:${AWS::Region}:${AWS::AccountId}:user/default/*'
               - Effect: Allow
                 Action:
                   - 'sqs:SendMessage'
@@ -772,6 +810,10 @@ Resources:
               - 'kms:GenerateDataKey*'
               - 'kms:Describe*'
             Resource: '*'
+            Condition:
+              # Restrict use to this stack's API Gateway access-log group
+              ArnEquals:
+                'kms:EncryptionContext:aws:logs:arn': !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/apigateway/${EmbeddingApi}-access-logs'
 
   # KMS Key Alias for easier reference
   CloudWatchLogsKMSKeyAlias:
