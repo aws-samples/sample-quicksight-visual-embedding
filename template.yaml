@@ -378,6 +378,8 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: QuickSightEmbeddingUserPool
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
       AutoVerifiedAttributes:
         - email
       UsernameAttributes:

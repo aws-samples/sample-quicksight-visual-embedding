@@ -134,7 +134,9 @@ VITE_VISUAL_ID=your-visual-id
 
 ### 4. Setup User Authentication
 
-#### Option A: Create User in Cognito User Pool
+Self-service sign-up is disabled. The User Pool is configured with `AllowAdminCreateUserOnly: true`, so only administrators can create users.
+
+#### Create User in Cognito User Pool
 1. Go to AWS Cognito Console
 2. Select your User Pool (from CloudFormation outputs)
 3. Go to "Users" tab
@@ -142,10 +144,15 @@ VITE_VISUAL_ID=your-visual-id
 5. Enter email and temporary password
 6. User will need to change password on first login
 
-#### Option B: Enable Sign-Up in UI
-1. Open `my-app/src/auth/AuthWrapper.jsx`
-2. Change line 38: `hideSignUp={true}` to `hideSignUp={false}`
-3. Users can now register themselves from UI
+Alternatively, use the AWS CLI:
+
+```bash
+aws cognito-idp admin-create-user \
+  --user-pool-id <UserPoolId> \
+  --username user@example.com \
+  --user-attributes Name=email,Value=user@example.com Name=email_verified,Value=true \
+  --temporary-password '<TemporaryPassword>'
+```
 
 **Note**: Quick Sight users are automatically registered by the Lambda function when they first access the application. No manual Quick Sight user setup required.
 
