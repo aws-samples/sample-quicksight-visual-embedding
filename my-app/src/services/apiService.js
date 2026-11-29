@@ -25,13 +25,10 @@ const getCognitoIdToken = async () => {
 export const apiPOSTQS = async (item) => {
   try {
     const cognitoIdToken = await getCognitoIdToken();
-    const session = await fetchAuthSession();
-    const userEmail = session.tokens?.idToken?.payload?.email;
 
-    const requestBody = {
-      ...item,
-      email: userEmail
-    };
+    // The user identity is taken from the ID token on the server side,
+    // so only the visual IDs are sent in the body.
+    const requestBody = { ...item };
 
     const response = await fetch(`${API_URL}/get-embed-url`, {
       method: "POST",

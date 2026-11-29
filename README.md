@@ -74,8 +74,10 @@ cd sample-quicksight-visual-embedding
 
 3. **Configure Stack Parameters**
    - **Stack name**: `quicksight-embedding-stack`
-   - No additional parameters required (Lambda handles user registration automatically)
+   - **AllowedVisuals**: the visuals the API is allowed to embed, as a comma-separated list of `DashboardId:SheetId:VisualId` entries with no spaces, for example `dash1:sheet1:visualA,dash1:sheet1:visualB`. See [Get Quick Sight Visual Information](#get-quick-sight-visual-information) for how to find the IDs.
    - Click "Next"
+
+   The Lambda function rejects any visual that is not in this list with `403 Forbidden`. To embed another visual, update the stack and add it to `AllowedVisuals`.
 
 4. **Configure Stack Options**
    - Leave default settings or configure as needed
@@ -125,7 +127,7 @@ VITE_VISUAL_ID=your-visual-id
 **Note**: Replace the values with:
 - Cognito values from CloudFormation outputs
 - API URL from CloudFormation outputs
-- Quick Sight visual IDs from your dashboard
+- Quick Sight visual IDs from your dashboard. The visual must also be listed in the `AllowedVisuals` stack parameter.
 
 #### Get Quick Sight Visual Information
 1. Open your Quick Sight dashboard
@@ -238,7 +240,11 @@ npm run build
    - Verify Lambda function has proper IAM permissions
    - **Ensure the login user's email has been granted access to the Quick Sight dashboard**
 
-5. **"User does not have access" error**
+5. **"Requested visual is not allowed" (403) error**
+   - Check that the `DashboardId:SheetId:VisualId` combination is listed in the `AllowedVisuals` stack parameter
+   - Update the stack to add the visual if needed
+
+6. **"User does not have access" error**
    - Verify the user's email is shared with the Quick Sight dashboard
    - Check dashboard sharing permissions in Quick Sight Console
 
@@ -251,6 +257,9 @@ This solution implements comprehensive security best practices across all layers
 - **Multi-Factor Authentication**: Optional TOTP-based MFA using authenticator apps (Google Authenticator, Authy, etc.)
 - **Email-Based User Registration**: Automatic Quick Sight user provisioning with READER role
 - **API Gateway Cognito Authorizers**: JWT token validation for all API requests
+- **Identity from Verified Claims**: The Lambda function takes the user's email from the Cognito claims verified by API Gateway, never from the request body
+- **Visual Allowlist**: The Lambda function only embeds visuals listed in the `AllowedVisuals` stack parameter
+- **Admin-Only User Creation**: Self-service sign-up is disabled on the Cognito User Pool
 - **Quick Sight Registered User Embedding**: No anonymous access, user-specific permissions
 
 ### Network Security
@@ -389,6 +398,8 @@ function App() {
 ```
 
 ### Multiple Visuals
+Each visual must be listed in the `AllowedVisuals` stack parameter.
+
 ```jsx
 function Dashboard() {
   return (

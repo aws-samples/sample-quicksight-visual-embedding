@@ -5,7 +5,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: 'CloudFormation template for QuickSight Embedding Architecture'
 
-# No parameters needed - Lambda will handle user registration dynamically
+Parameters:
+  AllowedVisuals:
+    Type: String
+    Description: >-
+      Comma-separated list of Quick Sight visuals the API may embed, each as
+      DashboardId:SheetId:VisualId (for example dash1:sheet1:visualA,dash1:sheet1:visualB).
+      Requests for any other visual are rejected.
+    AllowedPattern: '^[\w-]+:[\w-]+:[\w-]+(,[\w-]+:[\w-]+:[\w-]+)*$'
+    ConstraintDescription: Must be one or more DashboardId:SheetId:VisualId entries separated by commas, with no spaces.
 
 Resources:
 
@@ -513,6 +521,7 @@ Resources:
       Environment:
         Variables:
           AWS_ACCOUNT_ID: !Ref AWS::AccountId
+          ALLOWED_VISUALS: !Ref AllowedVisuals
       KmsKeyArn: !GetAtt LambdaKmsKey.Arn
       Code:
         ZipFile: |
@@ -554,6 +563,27 @@ Resources:
           def log_info(message):
               logger.info(message)
 
+          def get_caller_email(event):
+              # The user identity must come from the claims that the API Gateway Cognito
+              # authorizer has already verified, never from the request body.
+              request_context = event.get('requestContext') or {}
+              authorizer = request_context.get('authorizer') or {}
+              claims = authorizer.get('claims') or {}
+              email = claims.get('email')
+              if not isinstance(email, str) or not email.strip():
+                  return None
+              return email.strip()
+
+          def get_allowed_visuals():
+              # ALLOWED_VISUALS is a comma-separated list of dashboardId:sheetId:visualId
+              # entries, set from the AllowedVisuals stack parameter.
+              allowed = set()
+              for entry in os.environ.get('ALLOWED_VISUALS', '').split(','):
+                  parts = [part.strip() for part in entry.split(':')]
+                  if len(parts) == 3 and all(parts):
+                      allowed.add(tuple(parts))
+              return allowed
+
           def get_or_create_quicksight_user(client, aws_account_id, email):
               try:
                   # First, try to get the user to see if they exist
@@ -585,26 +615,15 @@ Resources:
                   log_info(f"Error checking user existence: {str(e)}")
                   return {"success": False, "error": str(e)}
 
-          def generate_embed_url(client, visual_data, email):
+          def generate_embed_url(client, dashboard_id, sheet_id, visual_id, email):
               try:
-                  # Get account ID and admin user ARN from environment variables
+                  # Get account ID from environment variables
                   aws_account_id = os.environ.get('AWS_ACCOUNT_ID')
                   
                   if not aws_account_id:
                       return {
                           "success": False,
                           "error": "Missing required environment variables: AWS_ACCOUNT_ID"
-                      }
-                  
-                  # Extract visual data
-                  dashboard_id = visual_data.get('dashboard_id')
-                  sheet_id = visual_data.get('sheet_id')
-                  visual_id = visual_data.get('visual_id')
-                  
-                  if not all([dashboard_id, sheet_id, visual_id]):
-                      return {
-                          "success": False,
-                          "error": "Missing required parameters: dashboard_id, sheet_id, or visual_id"
                       }
                   
                   # Get or create the user
@@ -650,28 +669,36 @@ Resources:
                   return {
                       "success": False,
                       "error": error_str,
-                      "dashboard_id": visual_data.get('dashboard_id'),
-                      "sheet_id": visual_data.get('sheet_id'),
-                      "visual_id": visual_data.get('visual_id')
+                      "dashboard_id": dashboard_id,
+                      "sheet_id": sheet_id,
+                      "visual_id": visual_id
                   }
 
-          def handle_visual_embed_request(body, client):
-              if not body:
+          def handle_visual_embed_request(body, email, client):
+              if not isinstance(body, dict):
                   return create_response(400, "Bad Request", {"error": "Missing request body"})
               
+              dashboard_id = body.get('dashboard_id')
+              sheet_id = body.get('sheet_id')
+              visual_id = body.get('visual_id')
+
               # Validate required fields
-              if not all(key in body for key in ['dashboard_id', 'sheet_id', 'visual_id', 'email']):
+              if not all(isinstance(value, str) and value for value in [dashboard_id, sheet_id, visual_id]):
                   return create_response(400, "Bad Request", 
-                                        {"error": "Missing required parameters: dashboard_id, sheet_id, visual_id or email"})
+                                        {"error": "Missing required parameters: dashboard_id, sheet_id or visual_id"})
+
+              # Only embed visuals the stack owner has explicitly allowed
+              if (dashboard_id, sheet_id, visual_id) not in get_allowed_visuals():
+                  log_info(f"Rejected visual not in allowlist: {dashboard_id}:{sheet_id}:{visual_id} for user: {email}")
+                  return create_response(403, "Forbidden", {"error": "Requested visual is not allowed"})
               
-              email = body.get('email')
-              log_info(f"Generating embed URL for user: {email}, visual: {body.get('visual_id')} in dashboard: {body.get('dashboard_id')}")
+              log_info(f"Generating embed URL for user: {email}, visual: {visual_id} in dashboard: {dashboard_id}")
               
               # Generate embed URL for the single visual
-              result = generate_embed_url(client, body, email)
+              result = generate_embed_url(client, dashboard_id, sheet_id, visual_id, email)
               
               if result.get('success'):
-                  log_info(f"Successfully generated embed URL for visual: {body.get('visual_id')}")
+                  log_info(f"Successfully generated embed URL for visual: {visual_id}")
                   return create_response(200, "Success", result)
               else:
                   log_info(f"Failed to generate embed URL: {result.get('error')}")
@@ -683,20 +710,22 @@ Resources:
               Lambda function handler to generate QuickSight embed URL for a single visual
               """
               try:
+                  # Identify the caller from the verified Cognito claims
+                  email = get_caller_email(event)
+                  if not email:
+                      return create_response(401, "Unauthorized", {"error": "Missing verified user identity"})
+
+                  # Parse request body
+                  try:
+                      body = json.loads(event.get('body') or '')
+                  except (TypeError, ValueError):
+                      return create_response(400, "Bad Request", {"error": "Invalid JSON in request body"})
+                  
                   # Initialize QuickSight client
                   quicksight_client = boto3.client('quicksight')
-                  
-                  # Parse request body
-                  if 'body' in event:
-                      try:
-                          body = json.loads(event['body'])
-                      except:
-                          return create_response(400, "Bad Request", {"error": "Invalid JSON in request body"})
-                  else:
-                      body = event
-                  
+
                   # Process the request
-                  return handle_visual_embed_request(body, quicksight_client)
+                  return handle_visual_embed_request(body, email, quicksight_client)
                   
               except Exception as e:
                   log_info(f"Error in lambda_handler: {str(e)}")
