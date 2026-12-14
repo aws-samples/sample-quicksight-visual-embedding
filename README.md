@@ -420,6 +420,9 @@ function Dashboard() {
   );
 }
 ```
+## Security Acknowledgements
+
+Thanks to **Gayoung Lee**, who reported via HackerOne an issue in how the embed-URL Lambda determined the user identity. It is fixed in commits e1df564 and 8d2eda0. 
 
 ## Additional Resources
 
